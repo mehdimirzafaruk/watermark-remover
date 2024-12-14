@@ -37,34 +37,9 @@ class FiligranKaldirici:
 
     # --- tespit ---
 
-    def detect_watermark_region(self, frame, ornek_kareler=None):
-        """Filigran kutusunu tahmin et. Bulamazsa None doner.
-
-        Iki asamali: birden fazla kare verilirse once zamansal fark bakilir
-        (filigran sabit durur, arka plan oynar). Tek kare varsa kose kose
-        kenar yogunlugu olcup en yuklu koseye bakariz.
-        """
-        if ornek_kareler:
-            konum = self._sabit_bolge_bul(ornek_kareler)
-            if konum:
-                return konum
+    def detect_watermark_region(self, frame):
+        """Filigran kutusunu tahmin et. Bulamazsa None doner."""
         return self._kose_tara(frame)
-
-    def _sabit_bolge_bul(self, kareler):
-        gri = [cv2.cvtColor(k, cv2.COLOR_BGR2GRAY).astype(np.float32) for k in kareler]
-        yigin = np.stack(gri)
-        oynaklik = yigin.std(axis=0)
-
-        # Sahne degisimlerinde her yer oynar, esigi goruntunun kendi
-        # dagilimindan turetmek sabit bir sayidan daha saglam calisiyor.
-        esik = max(2.0, float(np.percentile(oynaklik, 35)))
-        sabit = (oynaklik < esik).astype(np.uint8) * 255
-
-        kenar = cv2.Canny(cv2.convertScaleAbs(gri[0]), 60, 180)
-        aday = cv2.bitwise_and(sabit, kenar)
-        aday = cv2.dilate(aday, np.ones((7, 7), np.uint8), iterations=2)
-
-        return self._en_iyi_kontur(aday, kareler[0].shape[:2])
 
     def _kose_tara(self, frame):
         h, w = frame.shape[:2]
@@ -91,31 +66,6 @@ class FiligranKaldirici:
         if en_yuksek < 4.0:
             return None
         return en_iyi
-
-    def _en_iyi_kontur(self, maske, boyut):
-        h, w = boyut
-        konturlar, _ = cv2.findContours(maske, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        if not konturlar:
-            return None
-
-        en_buyuk_alan = h * w * 0.15
-        en_kucuk_alan = h * w * 0.0004
-
-        adaylar = []
-        for kontur in konturlar:
-            x, y, kw, kh = cv2.boundingRect(kontur)
-            alan = kw * kh
-            if alan < en_kucuk_alan or alan > en_buyuk_alan:
-                continue
-            # Filigranlar neredeyse her zaman kenara yapisik durur.
-            kenara_yakin = x < w * 0.25 or y < h * 0.25 or x + kw > w * 0.75 or y + kh > h * 0.75
-            if not kenara_yakin:
-                continue
-            adaylar.append((alan, (x, y, kw, kh)))
-
-        if not adaylar:
-            return None
-        return max(adaylar)[1]
 
     # --- temizleme ---
 
@@ -201,10 +151,7 @@ class FiligranKaldirici:
             konum = self.filigran_konum
             if konum is None:
                 bildir(3, "Filigran araniyor...")
-                konum = self.detect_watermark_region(
-                    self._ilk_kare(cap),
-                    self._ornek_kareler(cap, toplam),
-                )
+                konum = self.detect_watermark_region(self._ilk_kare(cap))
                 if konum:
                     bildir(8, f"Filigran bulundu: {konum}")
                 else:
@@ -256,14 +203,3 @@ class FiligranKaldirici:
         if not ok or kare is None:
             raise FiligranHatasi("Ilk kare okunamadi.")
         return kare
-
-    def _ornek_kareler(self, cap, toplam, adet=8):
-        """Video boyunca esit araliklarla kare ornekle."""
-        kareler = []
-        adim = max(1, toplam // (adet + 1))
-        for i in range(1, adet + 1):
-            cap.set(cv2.CAP_PROP_POS_FRAMES, min(i * adim, toplam - 1))
-            ok, kare = cap.read()
-            if ok and kare is not None:
-                kareler.append(kare)
-        return kareler
