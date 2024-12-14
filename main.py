@@ -6,7 +6,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 
-from filigran_kaldir import capcut_kutusu, kose_tara, temizle
+from filigran_kaldir import FiligranHatasi, FiligranKaldirici, ffmpeg_var_mi
 
 
 VIDEO_UZANTILARI = (".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv")
@@ -30,6 +30,12 @@ class FiligranKaldiriciGUI:
         self.is_processing = False
 
         self.setup_ui()
+
+        if not ffmpeg_var_mi():
+            self.status_label.config(
+                text="ffmpeg bulunamadi - cikti sessiz olacak",
+                fg="#b45309",
+            )
 
     def setup_ui(self):
         tk.Label(
@@ -217,14 +223,14 @@ class FiligranKaldiriciGUI:
 
             cap = cv2.VideoCapture(self.input_video_path.get())
             if not cap.isOpened():
-                raise ValueError("Video acilamadi.")
+                raise FiligranHatasi("Video acilamadi.")
             try:
                 w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                 h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             finally:
                 cap.release()
             if w <= 0 or h <= 0:
-                raise ValueError("Video boyutlari okunamadi.")
+                raise FiligranHatasi("Video boyutlari okunamadi.")
 
             # CapCut logosu sol ust kosede, kabaca genisligin %18'i kadar.
             kutu_w = max(50, int(w * 0.18))
@@ -239,16 +245,28 @@ class FiligranKaldiriciGUI:
             hedef = Path(self.output_folder_path.get())
             cikti = hedef / f"{Path(girdi).stem}_filigransiz{Path(girdi).suffix}"
 
-            self.update_progress(5, "Video isleniyor...")
-            temizle(girdi, str(cikti))
-            self.update_progress(100, "Bitti")
+            kaldirici = FiligranKaldirici(
+                input_video=girdi,
+                output_video=str(cikti),
+                filigran_konum=self.resolve_watermark_box(),
+                kalite="high",
+            )
+            sonuc = kaldirici.process(ilerleme=self.update_progress)
 
-            self.root.after(0, messagebox.showinfo, "Tamamlandi", f"Video islendi.\n\n{cikti}")
+            not_metni = "" if sonuc["sesli"] else "\n\nffmpeg bulunamadigi icin ses eklenemedi."
+            self.root.after(
+                0,
+                messagebox.showinfo,
+                "Tamamlandi",
+                f"Video islendi.\n\n{sonuc['cikti']}\n{sonuc['boyut_mb']:.1f} MB{not_metni}",
+            )
+        except FiligranHatasi as exc:
+            self.report_error(str(exc))
         except Exception as exc:
             import traceback
 
             traceback.print_exc()
-            self.report_error(str(exc))
+            self.report_error(f"Beklenmeyen hata: {exc}")
         finally:
             self.root.after(0, self.job_finished)
 
